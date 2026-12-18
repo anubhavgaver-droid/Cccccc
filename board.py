@@ -1,11 +1,14 @@
 import os
 import asyncio
+import logging
 import secrets
 
 import aiohttp
 from aiohttp import web
 from pyrogram import Client, filters, idle
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+logging.basicConfig(level=logging.INFO)
 
 # ---- settings (set these as Environment Variables on Render) ----
 API_ID = int(os.environ["API_ID"])
@@ -85,10 +88,12 @@ async def main():
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORT).start()  # keeps Render happy
     await app.start()
-    print("Bot started")
+    me = await app.get_me()
+    print("Bot started as @" + me.username, flush=True)
     await idle()
     await app.stop()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    # use the SAME event loop that Pyrogram created (asyncio.run() makes a new one and handlers never fire)
+    asyncio.get_event_loop().run_until_complete(main())
