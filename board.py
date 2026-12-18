@@ -15,7 +15,7 @@ API_ID = int(os.environ["API_ID"])
 API_HASH = os.environ["API_HASH"]
 BOT_TOKEN = os.environ["BOT_TOKEN"]                # token of this TEST bot
 LINKPRO_API_KEY = os.environ["LINKPRO_API_KEY"]    # from LinkPro > Tools page
-LINKPRO_URL = os.environ.get("LINKPRO_URL", "https://linkpro.kaluanubhav52.workers.dev").rstrip("/")
+LINKPRO_URL = os.environ.get("LINKPRO_URL", "https://innetwork.site").rstrip("/")
 PORT = int(os.environ.get("PORT", 10000))          # Render gives PORT automatically
 
 app = Client("board", api_id=API_ID, api_hash=API_HASH, bot_token=BOT_TOKEN, in_memory=True)
