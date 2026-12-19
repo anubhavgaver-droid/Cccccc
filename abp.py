@@ -4,9 +4,9 @@ import json
 import aiohttp
 
 # ---- environment variables for every bot ----
-ABP_URL = os.environ.get("ABP_URL", "https://innetwork.site").rstrip("/")   # your anti-bypass site
-ABP_KEY = os.environ["ABP_KEY"]                 # same as API_KEY in wrangler.toml
-SHORTENER_API = os.environ.get("SHORTENER_API", "")     # e.g. https://inshorturl.com/api (see your shortener's API page)
+ABP_URL = os.environ.get("ABP_URL", "http://antibypassfake.kaluanubhav52.workers.dev").rstrip("/")   # your anti-bypass site
+ABP_KEY = os.environ.get("ABP_KEY", "CHANGE-ME-secret-for-your-bots")  # TEST default - change it later                 # same as API_KEY in wrangler.toml
+SHORTENER_API = os.environ.get("SHORTENER_API", "https://inshorturl.com/api")     # e.g. https://inshorturl.com/api (see your shortener's API page)
 SHORTENER_KEY = os.environ.get("SHORTENER_KEY", "")     # your API token on that shortener
 STORE = os.environ.get("ABP_FILE", "pending.json")
 
