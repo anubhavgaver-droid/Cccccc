@@ -1,4 +1,5 @@
 import os
+import time
 import asyncio
 import logging
 
@@ -13,18 +14,40 @@ logging.basicConfig(level=logging.INFO)
 # ---- Environment Variables (Render) ----
 API_ID = int(os.environ["API_ID"])
 API_HASH = os.environ["API_HASH"]
-BOT_TOKEN = os.environ["BOT_TOKEN"]          # token of this TEST bot
-PORT = int(os.environ.get("PORT", 10000))    # Render gives PORT automatically
-# also needed by abp.py: ABP_KEY, ABP_URL, SHORTENER_API, SHORTENER_KEY
+BOT_TOKEN = os.environ["BOT_TOKEN"]                  # token of this TEST bot
+PORT = int(os.environ.get("PORT", 10000))            # Render gives PORT automatically
+TEST_MODE = os.environ.get("TEST_MODE", "1") == "1"  # 1 = also show the "bypass test" button and the details
+OWNER_ID = int(os.environ.get("OWNER_ID", "0"))      # optional: only this Telegram id may use the test bot
+COOLDOWN = int(os.environ.get("COOLDOWN", "8"))      # seconds between two link requests per user
+# also used by abp.py: ABP_KEY, ABP_URL, SHORTENER_API, SHORTENER_KEY
 
 app = Client("board", api_id=API_ID, api_hash=API_HASH, bot_token=BOT_TOKEN, in_memory=True)
+last_req = {}  # user id -> time of the last request
+
+MESSAGES = {
+    "bypass": "❌ BYPASS DETECTED - verification failed.\nPlease complete the shortener steps properly.",
+    "pending": "⏳ Verification is not finished yet. Open the Verify button and complete it first.",
+    "expired": "⌛ This link expired. Please request a new one.",
+    "used": "ℹ️ This link was already used. Please request a new one.",
+    "wrong_user": "🚫 This link belongs to another user.",
+    "invalid": "⚠️ This link is not valid. Please request a new one.",
+}
+
+
+def allowed(m):
+    return not (TEST_MODE and OWNER_ID and m.from_user and m.from_user.id != OWNER_ID)
 
 
 async def create(client, m, text):
     uid = m.from_user.id
+    now = time.time()
+    if now - last_req.get(uid, 0) < COOLDOWN:
+        return await m.reply_text(f"⏱ Please wait {COOLDOWN} seconds between requests.")
+    last_req[uid] = now
+
     try:
-        a = await abp.create_verify(client, uid, {"text": text})   # token for the normal way
-        b = await abp.create_verify(client, uid, {"text": text})   # token for the bypass test
+        a = await abp.create_verify(client, uid, {"text": text})          # token for the normal way
+        b = await abp.create_verify(client, uid, {"text": text}) if TEST_MODE else None  # token for the bypass test
     except abp.Banned:
         return await m.reply_text("🚫 You are blocked for 24 hours (too many bypass attempts).")
     except Exception as e:
@@ -33,39 +56,50 @@ async def create(client, m, text):
     rows = []
     try:
         short = await abp.shorten(a["raw_url"])
-        rows.append([InlineKeyboardButton("1️⃣ Verify (through shortener)", url=short)])
+        rows.append([InlineKeyboardButton("1️⃣ Verify" if TEST_MODE else "✅ Verify", url=short)])
     except Exception as e:
-        await m.reply_text(f"Shortener error: {e}\n(only the bypass-test button is shown)")
-    rows.append([InlineKeyboardButton("2️⃣ Bypass test (skips shortener)", url=b["raw_url"])])
+        await m.reply_text(f"Shortener error: {e}" + ("\n(only the bypass-test button is shown)" if TEST_MODE else ""))
+    if b:
+        rows.append([InlineKeyboardButton("2️⃣ Bypass test (skips shortener)", url=b["raw_url"])])
+    if not rows:
+        return
 
-    await m.reply_text(
-        "✅ Links ready.\n\n"
-        "1️⃣ Normal way: open it, finish the shortener, you should be VERIFIED.\n"
-        "2️⃣ Bypass test: skips the shortener, it should be rejected.\n\n"
-        "Try both and see which one succeeds.",
-        reply_markup=InlineKeyboardMarkup(rows),
-        disable_web_page_preview=True,
-    )
+    text_out = "✅ Link ready. It is valid for 10 minutes."
+    if TEST_MODE:
+        text_out += ("\n\n1️⃣ Normal way: complete the shortener (in its app or in the browser), you should be VERIFIED."
+                     "\n2️⃣ Bypass test: skips the shortener, it should be rejected."
+                     "\n\nYou can also copy the link from the shortener app and open it in Telegram/Chrome to test the cheat.")
+    await m.reply_text(text_out, reply_markup=InlineKeyboardMarkup(rows), disable_web_page_preview=True)
 
 
-@app.on_message(filters.command("start") & filters.private)
+@app.on_message(filters.command(["start", "help"]) & filters.private)
 async def start(client, m):
-    state, data = await abp.check_start(m)
+    if not allowed(m):
+        return await m.reply_text("This is a private test bot.")
+    try:
+        r = await abp.check_token(m)
+    except Exception as e:
+        return await m.reply_text(f"Error: {e}")
+    state = r["state"]
     if state is None:
         return await m.reply_text(
-            "Hi! Send me any message. I will save it and give you two links:\n"
-            "1️⃣ through the shortener, 2️⃣ a bypass test.\n\n"
+            "Hi! Send me any message. I will save it and give you a verification link.\n\n"
             "You can also use /genlink your text (or reply to a message with /genlink)."
         )
     if state == "verified":
-        return await m.reply_text("✅ VERIFIED - success!\n\nYour saved message:\n\n" + (data or {}).get("text", "(empty)"))
-    if state == "bypass":
-        return await m.reply_text("❌ BYPASS DETECTED - verification failed.")
-    await m.reply_text(f"⚠️ Status: {state}")
+        out = "✅ VERIFIED - success!\n\nYour saved message:\n\n" + (r["payload"] or {}).get("text", "(empty)")
+    else:
+        out = MESSAGES.get(state, f"⚠️ Status: {state}")
+    if TEST_MODE and state in ("verified", "bypass"):
+        out += (f"\n\n— test details —\nresult: {state}\nreason: {r['reason'] or '-'}"
+                f"\nreferrer: {r['ref'] or '-'}\napp (XRW): {r['xrw'] or '-'}")
+    await m.reply_text(out)
 
 
 @app.on_message(filters.command("genlink") & filters.private)
 async def genlink(client, m):
+    if not allowed(m):
+        return await m.reply_text("This is a private test bot.")
     text = " ".join(m.command[1:])
     if not text and m.reply_to_message:
         text = m.reply_to_message.text or m.reply_to_message.caption
@@ -74,8 +108,10 @@ async def genlink(client, m):
     await create(client, m, text)
 
 
-@app.on_message(filters.text & filters.private & ~filters.command(["start", "genlink"]))
+@app.on_message(filters.text & filters.private & ~filters.command(["start", "help", "genlink"]))
 async def any_text(client, m):
+    if not allowed(m):
+        return await m.reply_text("This is a private test bot.")
     await create(client, m, m.text)
 
 
